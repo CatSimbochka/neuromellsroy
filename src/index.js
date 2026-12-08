@@ -47,7 +47,7 @@ const {
 const { MODES } = require('./voice/modes');
 const { getUserStats, incrementStat, getTopTitles, startMemeStatusScheduler } = require('./voice/stats');
 const { listPresets, findPresetByNameOrId, savePreset, deletePreset } = require('./voice/presets');
-const { askLLM, askLLMCustom } = require('./services/ai');
+const { askLLM, askLLMCustom, setSttEnabled } = require('./services/ai');
 const { searchVoices, synthesizeSpeech } = require('./services/tts');
 const { sendDiscordVoiceMessage } = require('./services/voiceMessage');
 const { listSounds, findSound, SOUNDS_DIR } = require('./services/sounds');
@@ -70,6 +70,12 @@ function resolvePythonBinary(rootDir) {
 }
 
 function startLocalWhisperServer() {
+  if (process.env.STT_ENABLED === 'false') {
+    setSttEnabled(false);
+    console.log('[STT] Local Whisper disabled by STT_ENABLED=false.');
+    return null;
+  }
+
   const rootDir = path.resolve(__dirname, '..');
   const pythonBin = resolvePythonBinary(rootDir);
 
@@ -79,7 +85,15 @@ function startLocalWhisperServer() {
   });
 
   proc.on('error', (err) => {
-    console.error('[STT] Failed to start local Whisper server:', err);
+    setSttEnabled(false);
+    console.error('[STT] Failed to start local Whisper server, STT disabled:', err.message);
+  });
+
+  proc.on('exit', (code) => {
+    if (code && code !== 0) {
+      setSttEnabled(false);
+      console.log('[STT] Local Whisper disabled (Python dependencies missing).');
+    }
   });
 
   const stopChild = () => {

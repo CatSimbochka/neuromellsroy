@@ -73,7 +73,14 @@ async function _callChatCompletions(messages, maxTokens = 150) {
  * @param {Buffer} pcm16kMono
  * @returns {Promise<string>}
  */
+let sttEnabled = process.env.STT_ENABLED !== 'false';
+
+function setSttEnabled(enabled) {
+  sttEnabled = Boolean(enabled);
+}
+
 async function transcribeAudio(pcm16kMono) {
+  if (!sttEnabled) return '';
   const response = await fetch(`${config.stt.url}/transcribe`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
@@ -94,4 +101,5 @@ module.exports = {
   askLLMCustom,
   askLLMWithImage,
   transcribeAudio,
+  setSttEnabled,
 };
