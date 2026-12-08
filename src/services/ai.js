@@ -79,21 +79,77 @@ function setSttEnabled(enabled) {
   sttEnabled = Boolean(enabled);
 }
 
-async function transcribeAudio(pcm16kMono) {
-  if (!sttEnabled) return '';
-  const response = await fetch(`${config.stt.url}/transcribe`, {
+function pcm16kToWav(pcmBuffer) {
+  const header = Buffer.alloc(44);
+  const byteRate = 16000 * 2;
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcmBuffer.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20); // PCM
+  header.writeUInt16LE(1, 22); // mono
+  header.writeUInt32LE(16000, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcmBuffer.length, 40);
+  return Buffer.concat([header, pcmBuffer]);
+}
+
+async function transcribeWithGroq(pcm16kMono) {
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (!groqKey) return '';
+
+  const wavBuffer = pcm16kToWav(pcm16kMono);
+  const form = new FormData();
+  form.append('file', new Blob([wavBuffer], { type: 'audio/wav' }), 'audio.wav');
+  form.append('model', 'whisper-large-v3-turbo');
+  form.append('language', 'ru');
+
+  const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/octet-stream' },
-    body: pcm16kMono,
+    headers: {
+      Authorization: `Bearer ${groqKey}`,
+    },
+    body: form,
   });
 
   if (!response.ok) {
     const errorText = await response.text().catch(() => '');
-    throw new Error(`Local Whisper STT error (${response.status}): ${errorText || response.statusText}`);
+    throw new Error(`Groq STT error (${response.status}): ${errorText || response.statusText}`);
   }
 
   const data = await response.json();
   return data?.text?.trim() || '';
+}
+
+async function transcribeAudio(pcm16kMono) {
+  if (!sttEnabled) {
+    return transcribeWithGroq(pcm16kMono);
+  }
+
+  try {
+    const response = await fetch(`${config.stt.url}/transcribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: pcm16kMono,
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => '');
+      throw new Error(`Local Whisper STT error (${response.status}): ${errorText || response.statusText}`);
+    }
+
+    const data = await response.json();
+    return data?.text?.trim() || '';
+  } catch (err) {
+    if (process.env.GROQ_API_KEY?.trim()) {
+      return transcribeWithGroq(pcm16kMono);
+    }
+    throw err;
+  }
 }
 
 module.exports = {
