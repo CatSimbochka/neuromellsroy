@@ -125,9 +125,62 @@ async function transcribeWithGroq(pcm16kMono) {
   return data?.text?.trim() || '';
 }
 
+async function transcribeWithDeepgram(pcm16kMono) {
+  const key = process.env.DEEPGRAM_API_KEY?.trim();
+  if (!key) return '';
+
+  const wavBuffer = pcm16kToWav(pcm16kMono);
+  const response = await fetch('https://api.deepgram.com/v1/listen?model=nova-2&language=ru&smart_format=true', {
+    method: 'POST',
+    headers: {
+      Authorization: `Token ${key}`,
+      'Content-Type': 'audio/wav',
+    },
+    body: wavBuffer,
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text().catch(() => '');
+    throw new Error(`Deepgram STT error (${response.status}): ${errorText || response.statusText}`);
+  }
+
+  const data = await response.json();
+  return data?.results?.channels?.[0]?.alternatives?.[0]?.transcript?.trim() || '';
+}
+
+async function transcribeWithHuggingFace(pcm16kMono) {
+  const key = process.env.HF_API_KEY?.trim();
+  if (!key) return '';
+
+  const wavBuffer = pcm16kToWav(pcm16kMono);
+  const response = await fetch('https://router.huggingface.co/hf-inference/models/openai/whisper-large-v3-turbo', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'audio/wav',
+    },
+    body: wavBuffer,
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text().catch(() => '');
+    throw new Error(`HuggingFace STT error (${response.status}): ${errorText || response.statusText}`);
+  }
+
+  const data = await response.json();
+  return data?.text?.trim() || '';
+}
+
+async function transcribeCloudFallback(pcm16kMono) {
+  if (process.env.GROQ_API_KEY?.trim()) return transcribeWithGroq(pcm16kMono);
+  if (process.env.DEEPGRAM_API_KEY?.trim()) return transcribeWithDeepgram(pcm16kMono);
+  if (process.env.HF_API_KEY?.trim()) return transcribeWithHuggingFace(pcm16kMono);
+  return '';
+}
+
 async function transcribeAudio(pcm16kMono) {
   if (!sttEnabled) {
-    return transcribeWithGroq(pcm16kMono);
+    return transcribeCloudFallback(pcm16kMono);
   }
 
   try {
@@ -145,8 +198,9 @@ async function transcribeAudio(pcm16kMono) {
     const data = await response.json();
     return data?.text?.trim() || '';
   } catch (err) {
-    if (process.env.GROQ_API_KEY?.trim()) {
-      return transcribeWithGroq(pcm16kMono);
+    const fallbackText = await transcribeCloudFallback(pcm16kMono);
+    if (fallbackText || process.env.GROQ_API_KEY?.trim() || process.env.DEEPGRAM_API_KEY?.trim() || process.env.HF_API_KEY?.trim()) {
+      return fallbackText;
     }
     throw err;
   }
